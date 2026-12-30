@@ -527,7 +527,7 @@
     if (last) openChat(last); else loadList();
   </script>
   <script>
-    /* ---------- Voice: speak a question, hear the answer ---------- */
+    /* ---------- Voice: speak your question ---------- */
     (function () {
       const mic = $("mic");
       const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -538,21 +538,6 @@
       rec.interimResults = true;
       let listening = false, heard = "";
 
-      const hush = () => window.speechSynthesis && speechSynthesis.cancel();
-
-      function speak(text) {
-        if (!window.speechSynthesis) return;
-        const plain = text.replace(/```[\s\S]*?(```|$)/g, " The code is on screen. ")
-          .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/[*#`|>]/g, "");
-        // Short pieces, because some browsers cut off long speech
-        (plain.match(/[^.!?\n]+[.!?]*/g) || []).forEach(part => {
-          if (!part.trim()) return;
-          const u = new SpeechSynthesisUtterance(part.trim());
-          u.lang = /[\u0900-\u097F]/.test(part) ? "hi-IN" : rec.lang;
-          speechSynthesis.speak(u);
-        });
-      }
-
       function setListening(v) {
         listening = v;
         mic.classList.toggle("listening", v);
@@ -561,7 +546,6 @@
       }
 
       mic.addEventListener("click", () => {
-        hush();
         if (listening) { rec.stop(); return; }
         if (busy) return;
         heard = "";
@@ -589,20 +573,6 @@
         await send(text);
       };
 
-      // Read every answer aloud, for typed and spoken questions
-      const originalSend = send;
-      send = async text => {
-        hush();
-        await originalSend(text);
-        const replies = thread.querySelectorAll(".msg.assistant");
-        const last = replies[replies.length - 1];
-        if (last && last._raw) speak(last._raw);
-      };
-
-      // Stop talking when you type, send or switch chats
-      input.addEventListener("keydown", hush);
-      sendBtn.addEventListener("click", hush);
-      $("sidebar").addEventListener("click", hush);
     })();
   </script>
 </body>
