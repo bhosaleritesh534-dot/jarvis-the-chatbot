@@ -548,7 +548,7 @@
         (plain.match(/[^.!?\n]+[.!?]*/g) || []).forEach(part => {
           if (!part.trim()) return;
           const u = new SpeechSynthesisUtterance(part.trim());
-          u.lang = rec.lang;
+          u.lang = /[\u0900-\u097F]/.test(part) ? "hi-IN" : rec.lang;
           speechSynthesis.speak(u);
         });
       }
@@ -587,6 +587,13 @@
         input.value = "";
         input.style.height = "auto";
         await send(text);
+      };
+
+      // Read every answer aloud, for typed and spoken questions
+      const originalSend = send;
+      send = async text => {
+        hush();
+        await originalSend(text);
         const replies = thread.querySelectorAll(".msg.assistant");
         const last = replies[replies.length - 1];
         if (last && last._raw) speak(last._raw);

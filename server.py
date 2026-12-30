@@ -3,6 +3,7 @@ import secrets
 import uuid
 from contextlib import contextmanager
 
+import certifi
 import pymysql
 from flask import Flask, Response, redirect, request, send_from_directory, session
 from groq import Groq
@@ -19,12 +20,17 @@ app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 client = Groq(api_key=os.environ["GROQ_API_KEY"])
 
 MODEL = "openai/gpt-oss-20b"
-SYSTEM = "You are Jarvis, a helpful, friendly assistant."
+SYSTEM = (
+    "You are Jarvis, a helpful, friendly assistant. "
+    "Reply in English by default. If the user asks in this chat for another language, "
+    "use that language for the rest of this chat, until they ask to change. "
+    "Ignore language requests made in earlier chats."
+)
 MAX_MESSAGES = 40
 MAX_MEMORIES = 50  # messages remembered from your other chats
 
 
-# ---------- Database (MySQL) ----------
+# ---------- Database (TiDB or MySQL) ----------
 class Cursor(pymysql.cursors.DictCursor):
     def execute(self, query, args=None):
         super().execute(query.replace("?", "%s"), args)
@@ -33,8 +39,15 @@ class Cursor(pymysql.cursors.DictCursor):
 
 @contextmanager
 def db():
+    host = os.environ.get("MYSQL_HOST", "localhost")
+    tls = {}
+    if host not in ("localhost", "127.0.0.1"):
+        # TiDB Cloud needs an encrypted connection
+        tls = {"ssl_ca": certifi.where(), "ssl_verify_cert": True, "ssl_verify_identity": True}
     conn = pymysql.connect(
-        host=os.environ.get("MYSQL_HOST", "localhost"),
+        host=host,
+        port=int(os.environ.get("MYSQL_PORT", "3306")),
+        **tls,
         user=os.environ.get("MYSQL_USER", "root"),
         password=os.environ["MYSQL_PASSWORD"],
         database=os.environ.get("MYSQL_DATABASE", "jarvis"),
@@ -189,6 +202,9 @@ def get_conversation(cid):
 @app.delete("/api/conversations/<cid>")
 def delete_conversation(cid):
     with db() as c:
+        # Remove the messages too, even if the database does not cascade
+        if owns(c, cid):
+            c.execute("DELETE FROM messages WHERE conversation_id = ?", (cid,))
         c.execute(
             "DELETE FROM conversations WHERE id = ? AND user_id = ?",
             (cid, session["user_id"]),
