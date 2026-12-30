@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jarvis account</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; min-height: 100dvh; display: grid; place-items: center;
+    background: light-dark(#f6f8fb, #101a2b); color: light-dark(#14233b, #e3ebf7);
+    font: 16px/1.5 "Segoe UI", system-ui, sans-serif; }
+  form { width: min(320px, 90vw); display: grid; gap: 12px; }
+  h1 { margin: 0; font-size: 1.5rem; }
+  label { display: grid; gap: 4px; }
+  input, button { font: inherit; padding: 10px; border-radius: 8px; border: 1px solid #8a9bb8; }
+  button { cursor: pointer; }
+  [type=submit] { background: #1d5bd6; color: #fff; border: 0; }
+  #switch { background: none; color: inherit; border: 0; text-decoration: underline; }
+  [hidden] { display: none; }
+</style>
+</head>
+<body>
+<form id="form">
+  <h1 id="heading">Log in to Jarvis</h1>
+  <label>Username <input id="username" autocomplete="username" required minlength="3" maxlength="50"></label>
+  <label>Password <input id="password" type="password" autocomplete="current-password" required minlength="8"></label>
+  <label id="confirmRow" hidden>Confirm password <input id="confirm" type="password" autocomplete="new-password" disabled required></label>
+  <button id="submit" type="submit">Log in</button>
+  <div id="error" role="alert"></div>
+  <button id="switch" type="button">New here? Create an account</button>
+</form>
+<script>
+const $ = id => document.getElementById(id);
+let registering = false;
+
+function show(register) {
+  registering = register;
+  $("heading").textContent = register ? "Create your account" : "Log in to Jarvis";
+  $("submit").textContent = register ? "Create account" : "Log in";
+  $("switch").textContent = register ? "Already have an account? Log in" : "New here? Create an account";
+  $("confirmRow").hidden = !register;
+  $("confirm").disabled = !register;
+  $("password").autocomplete = register ? "new-password" : "current-password";
+  $("error").textContent = "";
+}
+
+$("switch").onclick = () => show(!registering);
+
+$("form").onsubmit = async e => {
+  e.preventDefault();
+  const username = $("username").value.trim(), password = $("password").value;
+  if (registering && password !== $("confirm").value) {
+    $("error").textContent = "The passwords don’t match.";
+    return;
+  }
+  try {
+    const res = await fetch(registering ? "/api/register" : "/api/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username, password })
+    });
+    if (res.ok) { location.href = "/"; return; }
+    $("error").textContent = (await res.json()).error;
+  } catch (err) {
+    $("error").textContent = "Something went wrong. Check the server terminal.";
+  }
+};
+
+if (location.hash === "#register") show(true);
+</script>
+</body>
+</html>

@@ -1,0 +1,523 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Jarvis</title>
+  <script>
+    // Set the theme before the page paints (no flash)
+    (function () {
+      try {
+        var t = localStorage.getItem("jarvis-theme");
+        if (!t) t = matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+        document.documentElement.dataset.theme = t;
+      } catch (e) {}
+    })();
+  </script>
+  <style>
+    :root {
+      --bg: #212121; --side: #171717; --surface: #303030; --hover: #2a2a2a;
+      --border: #3a3a3a; --text: #ececec; --muted: #9b9b9b; --bubble: #303030;
+      --codebg: #171717; --danger: #ff8f8f;
+      --sans: "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+      --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+      --mono: ui-monospace, "Cascadia Code", Consolas, monospace;
+      color-scheme: dark;
+    }
+    :root[data-theme="light"] {
+      --bg: #ffffff; --side: #f9f9f9; --surface: #f4f4f4; --hover: #ececec;
+      --border: #e3e3e3; --text: #0d0d0d; --muted: #6b6b6b; --bubble: #f0f0f0;
+      --codebg: #f9f9f9; --danger: #c62828;
+      color-scheme: light;
+    }
+
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; }
+    body { background: var(--bg); color: var(--text); font: 16px/1.65 var(--sans); }
+    button { font: inherit; color: inherit; cursor: pointer; }
+    :focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+
+    .app { height: 100dvh; display: grid; grid-template-columns: 260px 1fr; transition: grid-template-columns .2s; }
+    .app.collapsed { grid-template-columns: 0 1fr; }
+    .app.collapsed #sidebar { visibility: hidden; padding: 0; }
+
+    /* ---- Sidebar ---- */
+    #sidebar { background: var(--side); display: flex; flex-direction: column; gap: 10px; padding: 10px; min-width: 0; min-height: 0; overflow: hidden; }
+    .new {
+      display: flex; align-items: center; gap: 10px; width: 100%;
+      background: none; border: 0; border-radius: 10px; padding: 10px 12px; font-weight: 500;
+    }
+    .new:hover { background: var(--hover); }
+    #list { list-style: none; margin: 0; padding: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+    #list li { display: flex; align-items: center; border-radius: 10px; }
+    #list li:hover, #list li.active { background: var(--hover); }
+    #list .open { flex: 1; min-width: 0; text-align: left; background: none; border: 0; padding: 9px 12px; font-size: .95rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #list .del { background: none; border: 0; color: var(--muted); padding: 8px 10px; opacity: 0; display: flex; }
+    #list li:hover .del, #list li.active .del, #list .del:focus-visible { opacity: 1; }
+    #list .del:hover { color: var(--danger); }
+    #scrim { display: none; }
+
+    /* ---- Main panel ---- */
+    .panel { display: grid; grid-template-rows: auto 1fr auto; min-width: 0; min-height: 0; }
+    header { display: flex; align-items: center; gap: 8px; padding: 10px 14px; }
+    h1 { margin: 0 auto 0 4px; font-size: 1.05rem; font-weight: 600; }
+    .icon { display: flex; background: none; border: 0; border-radius: 8px; padding: 8px; color: var(--muted); }
+    .icon:hover { background: var(--hover); color: var(--text); }
+
+    #chat { overflow-y: auto; position: relative; }
+    #welcome { display: none; }
+    #chat.is-empty #welcome { display: flex; }
+    #chat.is-empty #thread { display: none; }
+    #welcome { min-height: 100%; flex-direction: column; align-items: center; justify-content: center; gap: 28px; padding: 24px 20px; }
+    #welcome h2 { margin: 0; font: 400 clamp(1.7rem, 4.5vw, 2.4rem)/1.2 var(--serif); text-align: center; }
+    .chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; max-width: 640px; }
+    .chips button { background: none; border: 1px solid var(--border); border-radius: 999px; padding: 8px 16px; font-size: .92rem; color: var(--muted); }
+    .chips button:hover { background: var(--hover); color: var(--text); }
+
+    /* ---- Messages ---- */
+    #thread { max-width: 768px; margin: 0 auto; padding: 16px 20px 24px; display: flex; flex-direction: column; gap: 28px; }
+    .msg.user { align-self: flex-end; max-width: 80%; background: var(--bubble); padding: 10px 18px; border-radius: 22px; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .msg.assistant { display: flex; gap: 14px; }
+    .avatar { flex: none; width: 28px; height: 28px; margin-top: 2px; border: 1px solid var(--border); border-radius: 50%; display: grid; place-items: center; font-size: .8rem; font-weight: 600; }
+    .main { min-width: 0; flex: 1; }
+    .content { overflow-wrap: anywhere; }
+    .content > :first-child { margin-top: 0; }
+    .content p { margin: 0 0 .9em; }
+    .content h3, .content h4, .content h5 { margin: 1.2em 0 .5em; line-height: 1.3; }
+    .content h3 { font-size: 1.3rem; } .content h4 { font-size: 1.12rem; } .content h5 { font-size: 1rem; }
+    .content ul, .content ol { margin: 0 0 .9em; padding-left: 1.5em; }
+    .content li { margin: .25em 0; }
+    .content a { color: inherit; text-underline-offset: 3px; }
+    .content code { font-family: var(--mono); font-size: .88em; background: var(--surface); padding: 2px 6px; border-radius: 5px; }
+    .content.error { color: var(--danger); }
+
+    .code { margin: 0 0 .9em; border: 1px solid var(--border); border-radius: 10px; background: var(--codebg); overflow: hidden; }
+    .code-head { display: flex; justify-content: space-between; align-items: center; padding: 4px 6px 4px 14px; background: var(--hover); font-size: .8rem; color: var(--muted); }
+    .code pre { margin: 0; padding: 12px 14px; overflow-x: auto; white-space: pre; line-height: 1.5; }
+    .code pre code { background: none; padding: 0; font-size: .87rem; }
+    .copy-code, .copy-msg { background: none; border: 0; border-radius: 6px; padding: 4px 8px; font-size: .8rem; color: var(--muted); }
+    .copy-code:hover, .copy-msg:hover { background: var(--surface); color: var(--text); }
+
+    .tbl { overflow-x: auto; margin: 0 0 .9em; }
+    .tbl table { border-collapse: collapse; font-size: .95rem; }
+    .tbl th, .tbl td { text-align: left; padding: 8px 14px; border-bottom: 1px solid var(--border); }
+    .tbl th { font-weight: 600; }
+
+    .actions { margin-top: 2px; margin-left: -8px; }
+
+    /* waiting indicator before the first token */
+    .content.streaming:empty::before {
+      content: ""; display: inline-block; width: 10px; height: 10px; margin-top: 8px;
+      border-radius: 50%; background: var(--muted); animation: pulse 1s ease-in-out infinite;
+    }
+    @keyframes pulse { 50% { transform: scale(1.5); opacity: .4; } }
+
+    /* ---- Composer ---- */
+    .composer-wrap { max-width: 768px; width: 100%; margin: 0 auto; padding: 0 20px 12px; }
+    .composer { display: flex; align-items: flex-end; gap: 8px; background: var(--surface); border: 1px solid transparent; border-radius: 26px; padding: 8px 8px 8px 20px; }
+    .composer:focus-within { border-color: var(--muted); }
+    textarea { flex: 1; resize: none; max-height: 200px; border: 0; outline: none; background: none; color: var(--text); font: inherit; padding: 8px 0; }
+   textarea:focus-visible { outline: none; }
+    #send { flex: none; width: 36px; height: 36px; border: 0; border-radius: 50%; background: var(--text); color: var(--bg); display: grid; place-items: center; }
+    #send:disabled { opacity: .3; cursor: default; }
+    #send .stop, #send.busy .go { display: none; }
+    #send.busy .stop { display: block; }
+    .note { margin: 8px 0 0; text-align: center; font-size: .78rem; color: var(--muted); }
+
+    /* ---- Phones ---- */
+    @media (max-width: 800px) {
+      .app, .app.collapsed { grid-template-columns: 1fr; }
+      #sidebar, .app.collapsed #sidebar {
+        visibility: visible; padding: 10px; position: fixed; z-index: 20; top: 0; bottom: 0; left: 0;
+        width: 280px; transform: translateX(-100%); transition: transform .2s;
+      }
+      #sidebar.open { transform: none; }
+      #scrim.show { display: block; position: fixed; inset: 0; z-index: 15; background: rgba(0, 0, 0, .5); }
+      #thread { padding: 12px 14px 20px; }
+      .composer-wrap { padding: 0 12px 10px; }
+      .msg.user { max-width: 90%; }
+    }
+    @media (hover: none) { #list .del { opacity: 1; } }
+    @media (prefers-reduced-motion: reduce) {
+      .app, #sidebar { transition: none; }
+      .content.streaming:empty::before { animation: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app" id="app">
+    <aside id="sidebar">
+      <button id="new" class="new" type="button">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        New chat
+      </button>
+      <ul id="list"></ul>
+    </aside>
+    <div id="scrim"></div>
+
+    <section class="panel">
+      <header>
+        <button id="menu" class="icon" type="button" aria-label="Toggle chat list">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+        </button>
+        <h1>Jarvis</h1>
+        <button id="theme" class="icon" type="button" aria-label="Switch light or dark theme">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4v16" /><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg>
+        </button>
+        <form method="post" action="/logout">
+          <button class="icon" type="submit">Log out</button>
+        </form>
+      </header>
+
+      <main id="chat" class="is-empty">
+        <div id="welcome">
+          <h2>How can I help you today?</h2>
+          <div class="chips" id="chips">
+            <button type="button" data-prompt="Explain how recursion works with a simple example">Explain recursion</button>
+            <button type="button" data-prompt="Write a Python function that checks if a string is a palindrome">Write a Python function</button>
+            <button type="button" data-prompt="Give me five ideas for a weekend coding project">Project ideas</button>
+            <button type="button" data-prompt="Help me write a polite email asking for a deadline extension">Draft an email</button>
+          </div>
+        </div>
+        <div id="thread"></div>
+      </main>
+
+      <div class="composer-wrap">
+        <form id="form" class="composer" autocomplete="off">
+          <textarea id="input" rows="1" placeholder="Message Jarvis" aria-label="Message"></textarea>
+          <button id="send" type="submit" aria-label="Send message" disabled>
+            <svg class="go" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+            <svg class="stop" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/></svg>
+          </button>
+        </form>
+        <p class="note">Jarvis can make mistakes. Check important information.</p>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    /* RENDER START */
+    function escapeHtml(s) {
+      return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+
+    const fmt = t => t
+      .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
+      .replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, "$1<em>$2</em>")
+      .replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+
+    // Inline: `code`, **bold**, *italic*, [links](https://...)
+    const inline = s => s.split(/(`[^`\n]+`)/).map((p, i) =>
+      i % 2 ? "<code>" + escapeHtml(p.slice(1, -1)) + "</code>" : fmt(escapeHtml(p))
+    ).join("");
+
+    // Blocks: headings, lists, tables, paragraphs
+    function blocks(text) {
+      const lines = text.split("\n");
+      const cells = l => l.trim().replace(/^\||\|$/g, "").split("|").map(c => c.trim());
+      let html = "", para = [], list = null;
+
+      const flushPara = () => {
+        if (para.length) html += "<p>" + inline(para.join("\n")).replace(/\n/g, "<br>") + "</p>";
+        para = [];
+      };
+      const flushList = () => {
+        if (list) html += `<${list.tag}>` + list.items.map(x => "<li>" + inline(x) + "</li>").join("") + `</${list.tag}>`;
+        list = null;
+      };
+      const addItem = (tag, item) => {
+        flushPara();
+        if (!list || list.tag !== tag) { flushList(); list = { tag, items: [] }; }
+        list.items.push(item);
+      };
+
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        let m;
+        if (!line.trim()) { flushPara(); flushList(); continue; }
+
+        if (line.trim().startsWith("|") && i + 1 < lines.length &&
+            /^\s*\|[\s:|-]+\|\s*$/.test(lines[i + 1]) && lines[i + 1].includes("-")) {
+          flushPara(); flushList();
+          const head = cells(line), rows = [];
+          i += 2;
+          while (i < lines.length && lines[i].trim().startsWith("|")) rows.push(cells(lines[i++]));
+          i--;
+          html += '<div class="tbl"><table><thead><tr>' + head.map(c => "<th>" + inline(c) + "</th>").join("") +
+            "</tr></thead><tbody>" + rows.map(r => "<tr>" + r.map(c => "<td>" + inline(c) + "</td>").join("") + "</tr>").join("") +
+            "</tbody></table></div>";
+          continue;
+        }
+        if ((m = line.match(/^(#{1,4})\s+(.*)/))) {
+          flushPara(); flushList();
+          const n = Math.min(m[1].length + 2, 5);
+          html += `<h${n}>${inline(m[2])}</h${n}>`;
+          continue;
+        }
+        if ((m = line.match(/^\s*[-*+]\s+(.*)/))) { addItem("ul", m[1]); continue; }
+        if ((m = line.match(/^\s*\d+[.)]\s+(.*)/))) { addItem("ol", m[1]); continue; }
+
+        flushList();
+        para.push(line);
+      }
+      flushPara(); flushList();
+      return html;
+    }
+
+    function render(text) {
+      return text.split(/(```[\s\S]*?(?:```|$))/).map(part => {
+        if (part.startsWith("```")) {
+          const lang = ((part.match(/^```([^\n`]*)/) || [])[1] || "").trim() || "code";
+          const code = part.replace(/^```[^\n]*\n?/, "").replace(/\n?```$/, "");
+          return '<div class="code"><div class="code-head"><span>' + escapeHtml(lang) +
+            '</span><button class="copy-code" type="button">Copy</button></div><pre><code>' +
+            escapeHtml(code) + "</code></pre></div>";
+        }
+        return blocks(part);
+      }).join("");
+    }
+    /* RENDER END */
+
+    // If the login session has ended, go to the login page
+    const rawFetch = window.fetch.bind(window);
+    window.fetch = async (...args) => {
+      const res = await rawFetch(...args);
+      if (res.status === 401) location.href = "/login";
+      return res;
+    };
+
+    /* ---------- Elements & state ---------- */
+    const $ = id => document.getElementById(id);
+    const app = $("app"), sidebar = $("sidebar"), scrim = $("scrim"), list = $("list");
+    const chat = $("chat"), thread = $("thread"), form = $("form"), input = $("input"), sendBtn = $("send");
+    const mobile = () => matchMedia("(max-width: 800px)").matches;
+
+    let currentId = null;   // open conversation (null = new, unsaved chat)
+    let busy = false;
+    let controller = null;  // lets the Stop button cancel a reply
+
+    /* ---------- Messages ---------- */
+    function scrollDown(force) {
+      const near = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 140;
+      if (force || near) chat.scrollTop = chat.scrollHeight;
+    }
+
+    function addUser(text) {
+      chat.classList.remove("is-empty");
+      const el = document.createElement("div");
+      el.className = "msg user";
+      el.textContent = text;
+      thread.appendChild(el);
+      scrollDown(true);
+    }
+
+    function addActions(msg) {
+      if (msg.querySelector(".actions")) return;
+      const a = document.createElement("div");
+      a.className = "actions";
+      a.innerHTML = '<button class="copy-msg" type="button">Copy</button>';
+      msg.querySelector(".main").appendChild(a);
+    }
+
+    function addAssistant(text) {
+      chat.classList.remove("is-empty");
+      const msg = document.createElement("div");
+      msg.className = "msg assistant";
+      msg.innerHTML = '<div class="avatar" aria-hidden="true">J</div><div class="main"><div class="content"></div></div>';
+      const content = msg.querySelector(".content");
+      if (text) { content.innerHTML = render(text); msg._raw = text; addActions(msg); }
+      thread.appendChild(msg);
+      scrollDown(true);
+      return { msg, content };
+    }
+
+    // Copy buttons (whole reply and code blocks)
+    chat.addEventListener("click", async e => {
+      const codeBtn = e.target.closest(".copy-code");
+      const msgBtn = e.target.closest(".copy-msg");
+      const btn = codeBtn || msgBtn;
+      if (!btn) return;
+      const text = codeBtn ? codeBtn.closest(".code").querySelector("code").textContent
+                           : msgBtn.closest(".msg")._raw;
+      try {
+        await navigator.clipboard.writeText(text);
+        const old = btn.textContent;
+        btn.textContent = "Copied";
+        setTimeout(() => { btn.textContent = old; }, 1500);
+      } catch (err) { /* clipboard blocked */ }
+    });
+
+    /* ---------- Sidebar & database calls ---------- */
+    async function loadList() {
+      const res = await fetch("/api/conversations");
+      const items = await res.json();
+      list.innerHTML = "";
+      for (const c of items) {
+        const li = document.createElement("li");
+        if (c.id === currentId) li.classList.add("active");
+
+        const open = document.createElement("button");
+        open.className = "open";
+        open.textContent = c.title;
+        open.addEventListener("click", () => openChat(c.id));
+
+        const del = document.createElement("button");
+        del.className = "del";
+        del.setAttribute("aria-label", "Delete chat: " + c.title);
+        del.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12h10l1-12M9 7V4h6v3"/></svg>';
+        del.addEventListener("click", () => deleteChat(c.id, c.title));
+
+        li.append(open, del);
+        list.appendChild(li);
+      }
+    }
+
+    async function openChat(id) {
+      if (busy) return;
+      const res = await fetch("/api/conversations/" + id);
+      if (!res.ok) { newChat(); return; }   // chat no longer exists
+      const messages = await res.json();
+
+      currentId = id;
+      try { localStorage.setItem("jarvis-current", id); } catch (e) {}
+      thread.innerHTML = "";
+      chat.classList.toggle("is-empty", !messages.length);
+      messages.forEach(m => m.role === "user" ? addUser(m.content) : addAssistant(m.content));
+      if (mobile()) setOpen(false);
+      loadList();
+    }
+
+    function newChat() {
+      if (busy) return;
+      currentId = null;
+      try { localStorage.removeItem("jarvis-current"); } catch (e) {}
+      thread.innerHTML = "";
+      chat.classList.add("is-empty");
+      if (mobile()) setOpen(false);
+      loadList();
+      input.focus();
+    }
+
+    async function deleteChat(id, title) {
+      if (busy || !confirm('Delete "' + title + '"?')) return;
+      await fetch("/api/conversations/" + id, { method: "DELETE" });
+      if (id === currentId) newChat(); else loadList();
+    }
+
+    /* ---------- Sending ---------- */
+    function setBusy(v) {
+      busy = v;
+      sendBtn.classList.toggle("busy", v);
+      sendBtn.setAttribute("aria-label", v ? "Stop generating" : "Send message");
+      sendBtn.disabled = !v && !input.value.trim();
+    }
+
+    async function send(text) {
+      setBusy(true);
+      addUser(text);
+      const { msg, content } = addAssistant("");
+      content.classList.add("streaming");
+      let reply = "";
+      controller = new AbortController();
+
+      try {
+        // First message of a new chat: create it in the database
+        if (!currentId) {
+          const r = await fetch("/api/conversations", { method: "POST" });
+          if (!r.ok) throw new Error("Could not create the chat");
+          currentId = (await r.json()).id;
+          try { localStorage.setItem("jarvis-current", currentId); } catch (e) {}
+        }
+
+        const res = await fetch(`/api/conversations/${currentId}/chat`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ message: text }),
+          signal: controller.signal,
+        });
+        if (!res.ok) throw new Error("Server returned " + res.status);
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          reply += decoder.decode(value, { stream: true });
+          content.innerHTML = render(reply);
+          scrollDown(false);
+        }
+      } catch (err) {
+        if (err.name !== "AbortError") {
+          content.textContent = "Could not reach Jarvis. " + err.message;
+          content.classList.add("error");
+        }
+      } finally {
+        content.classList.remove("streaming");
+        if (reply) { msg._raw = reply; addActions(msg); }
+        else if (!content.classList.contains("error")) msg.remove();   // stopped before any text
+        controller = null;
+        setBusy(false);
+        input.focus();
+        loadList();   // refresh title and order
+      }
+    }
+
+    /* ---------- Events ---------- */
+    form.addEventListener("submit", e => {
+      e.preventDefault();
+      const text = input.value.trim();
+      if (!text || busy) return;
+      input.value = "";
+      input.style.height = "auto";
+      send(text);
+    });
+
+    // While a reply is streaming, the send button works as Stop
+    sendBtn.addEventListener("click", e => {
+      if (busy) { e.preventDefault(); if (controller) controller.abort(); }
+    });
+
+    // Enter sends, Shift+Enter adds a new line
+    input.addEventListener("keydown", e => {
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        if (!busy) form.requestSubmit();
+      }
+    });
+
+    input.addEventListener("input", () => {
+      input.style.height = "auto";
+      input.style.height = input.scrollHeight + "px";
+      if (!busy) sendBtn.disabled = !input.value.trim();
+    });
+
+    $("chips").addEventListener("click", e => {
+      const b = e.target.closest("button");
+      if (b && !busy) send(b.dataset.prompt);
+    });
+
+    $("new").addEventListener("click", newChat);
+
+    function setOpen(v) {
+      sidebar.classList.toggle("open", v);
+      scrim.classList.toggle("show", v);
+    }
+    $("menu").addEventListener("click", () => {
+      if (mobile()) setOpen(!sidebar.classList.contains("open"));
+      else app.classList.toggle("collapsed");
+    });
+    scrim.addEventListener("click", () => setOpen(false));
+
+    $("theme").addEventListener("click", () => {
+      const next = document.documentElement.dataset.theme === "light" ? "dark" : "light";
+      document.documentElement.dataset.theme = next;
+      try { localStorage.setItem("jarvis-theme", next); } catch (e) {}
+    });
+
+    /* ---------- Start ---------- */
+    let last = null;
+    try { last = localStorage.getItem("jarvis-current"); } catch (e) {}
+    if (last) openChat(last); else loadList();
+  </script>
+</body>
+</html>
